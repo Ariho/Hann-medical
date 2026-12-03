@@ -147,26 +147,46 @@ VIEWS.dashboard = async () => {
 
 /* ---------- patients ---------- */
 VIEWS.patients = async () => {
-  view(`<div class="card"><h2>Register patient</h2><div class="grid">
+  const admin = me.role==="admin"; let editId = null;
+  view(`<div class="card"><h2 id="p_title">Register patient</h2><div class="grid">
     ${field("p_name","Name")}${field("p_age","Age","number")}${sel("p_sex","Sex",["F","M"])}${field("p_phone","Phone","tel")}
     ${field("p_nin","NIN (optional)")}${sel("p_cat","Patient category",["N (new)","R (revisit)","F (follow-up)"])}
     ${field("p_vil","Village")}${field("p_par","Parish")}${field("p_sub","Sub-county")}${field("p_dis","District","text",'value="Mitooma"')}
     ${field("p_nok","Next of kin")}${field("p_nokphone","Next of kin phone","tel")}${field("p_nokrel","Relationship")}</div>
-    <div class="row"><button class="b" id="p_save">Register and generate form number</button></div></div>
+    <div class="row"><button class="b" id="p_save">Register and generate form number</button><button class="b alt hide" id="p_cancel">Cancel edit</button></div></div>
     <div class="card"><h2>Patients</h2><div class="row"><input id="p_find" placeholder="Search name, phone or form number"></div><div id="p_list"></div></div>`);
+  const map = {p_name:"name",p_age:"age",p_sex:"sex",p_phone:"phone",p_nin:"nin",p_cat:"category",p_vil:"village",p_par:"parish",p_sub:"subcounty",p_dis:"district",p_nok:"nok",p_nokphone:"nokPhone",p_nokrel:"nokRel"};
+  const data = () => ({name:val("p_name"),age:num("p_age"),sex:val("p_sex"),phone:val("p_phone"),nin:val("p_nin"),category:val("p_cat"),village:val("p_vil"),parish:val("p_par"),subcounty:val("p_sub"),district:val("p_dis"),nok:val("p_nok"),nokPhone:val("p_nokphone"),nokRel:val("p_nokrel")});
+  $("#p_cancel").onclick = () => VIEWS.patients();
   $("#p_save").onclick = async () => {
     if(!val("p_name")) return toast("Enter the patient's name.");
+    if(editId){ // admin only: update the record, and the name shown on that patient's visits
+      if(!admin) return;
+      const d = data();
+      await updateDoc(doc(db,"patients",editId),{...d,editedBy:me.name,edited:serverTimestamp()});
+      const vs = await getDocs(query(collection(db,"visits"),where("patientId","==",editId)));
+      if(!vs.empty){ const b = writeBatch(db); vs.docs.forEach(x=>b.update(x.ref,{patientName:d.name})); await b.commit(); }
+      toast("Patient updated."); return VIEWS.patients();
+    }
     const formNo = await nextNo("opd");
-    await addDoc(collection(db,"patients"),{formNo,name:val("p_name"),age:num("p_age"),sex:val("p_sex"),phone:val("p_phone"),nin:val("p_nin"),category:val("p_cat"),
-      village:val("p_vil"),parish:val("p_par"),subcounty:val("p_sub"),district:val("p_dis"),nok:val("p_nok"),nokPhone:val("p_nokphone"),nokRel:val("p_nokrel"),
-      registered:today(),by:me.name,created:serverTimestamp()});
+    await addDoc(collection(db,"patients"),{formNo,...data(),registered:today(),by:me.name,created:serverTimestamp()});
     toast("Registered. Form No. " + formNo); VIEWS.patients();
   };
-  const all = await list("patients", orderBy("created","desc"), limit(300));
+  let all = await list("patients", orderBy("created","desc"), limit(300));
   const draw = () => { const f = val("p_find").toLowerCase();
-    $("#p_list").innerHTML = table(["Form No.","Name","Age/Sex","Phone","Village","Registered"],
-      all.filter(p=>!f||[p.name,p.phone,p.formNo].join(" ").toLowerCase().includes(f)).map(p=>`<tr><td><b>${esc(p.formNo)}</b></td><td>${esc(p.name)}</td><td>${p.age}/${esc(p.sex)}</td><td>${esc(p.phone)}</td><td>${esc(p.village)}</td><td>${p.registered}</td></tr>`)); };
+    $("#p_list").innerHTML = table(["Form No.","Name","Age/Sex","Phone","Village","Registered",...(admin?[""]:[])],
+      all.filter(p=>!f||[p.name,p.phone,p.formNo].join(" ").toLowerCase().includes(f)).map(p=>`<tr><td><b>${esc(p.formNo)}</b></td><td>${esc(p.name)}</td><td>${p.age}/${esc(p.sex)}</td><td>${esc(p.phone)}</td><td>${esc(p.village)}</td><td>${p.registered}</td>${admin?`<td style="white-space:nowrap"><button class="b alt sm" data-e="${p.id}">Edit</button> <button class="b red sm" data-x="${p.id}">Delete</button></td>`:""}</tr>`)); };
   $("#p_find").oninput = draw; draw();
+  $("#p_list").onclick = async e => { if(!admin) return;
+    const eid = e.target.dataset.e, xid = e.target.dataset.x;
+    if(eid){ const p = all.find(x=>x.id===eid); if(!p) return; editId = eid;
+      Object.entries(map).forEach(([i,k])=>$("#"+i).value = p[k] ?? "");
+      $("#p_title").textContent = `Edit patient ${p.formNo}`; $("#p_save").textContent = "Save changes"; $("#p_cancel").classList.remove("hide");
+      scrollTo({top:0,behavior:"smooth"}); }
+    if(xid){ const p = all.find(x=>x.id===xid); if(!p) return;
+      if(!confirm(`Delete ${p.name} (${p.formNo})? This cannot be undone. Their past visits stay in the records.`)) return;
+      await deleteDoc(doc(db,"patients",xid)); all = all.filter(x=>x.id!==xid); draw(); toast("Patient deleted."); }
+  };
 };
 
 /* ---------- OPD / IPD visits ---------- */
