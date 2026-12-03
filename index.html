@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hann Medical Clinic – Management System</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;600;700&display=swap">
+<style>
+:root{--teal:#0f5c5a;--blue:#1f5f99;--bg:#f3f6f5;--card:#fff;--ink:#14211f;--mute:#5d6e6b;--line:#d8e1df;--warn:#b45309;--bad:#b42318;--ok:#157347}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 'Public Sans',system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--teal);color:#fff;padding:10px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header h1{font-size:17px;margin:0;flex:1}header small{opacity:.8;display:block;font-weight:400}
+nav{display:flex;gap:4px;overflow-x:auto;background:#fff;border-bottom:1px solid var(--line);padding:0 8px;position:sticky;top:0;z-index:5}
+nav button{border:0;background:none;padding:12px 14px;font:inherit;font-weight:600;color:var(--mute);cursor:pointer;border-bottom:3px solid transparent;white-space:nowrap}
+nav button.on{color:var(--teal);border-color:var(--teal)}
+main{max-width:1100px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px}
+h2{margin:0 0 12px;font-size:18px}h3{margin:16px 0 8px;font-size:15px;color:var(--teal)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+label{display:block;font-size:13px;font-weight:600;color:var(--mute)}
+input,select,textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;font:inherit;margin-top:3px;background:#fff}
+textarea{min-height:70px}
+button.b{background:var(--teal);color:#fff;border:0;border-radius:6px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
+button.b.alt{background:#fff;color:var(--teal);border:1px solid var(--teal)}button.b.red{background:var(--bad)}button.sm{padding:4px 10px;font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mute);font-size:13px}
+.wrap{overflow-x:auto}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:10px 0}.row>*{flex:1;min-width:140px}.row>button{flex:0 0 auto}
+.stat{border-left:4px solid var(--blue);padding:4px 12px}.stat b{font-size:24px;display:block}.stat span{color:var(--mute);font-size:13px}
+.tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;background:#e6f0ef;color:var(--teal)}.tag.w{background:#fdf0dc;color:var(--warn)}.tag.r{background:#fde8e6;color:var(--bad)}
+#login{max-width:340px;margin:12vh auto}#msg{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 18px;border-radius:6px;display:none;z-index:9}
+.hide{display:none!important}
+@media print{header,nav,.noprint{display:none!important}body{background:#fff}.card{border:0}}
+</style>
+</head>
+<body>
+<div id="msg"></div>
+
+<div id="login" class="card hide">
+  <h2>Hann Medical Clinic</h2>
+  <p style="color:var(--mute);margin-top:0">Sign in with your staff account.</p>
+  <label>Email<input id="lemail" type="email" autocomplete="username"></label><br>
+  <label>Password<input id="lpass" type="password" autocomplete="current-password"></label><br>
+  <button class="b" id="lbtn">Sign in</button>
+</div>
+
+<div id="app" class="hide">
+  <header><h1>Hann Medical Clinic<small>Kati, Kanyabwanga, Mitooma District</small></h1><span id="who"></span><button class="b alt sm" id="out">Sign out</button></header>
+  <nav id="nav"></nav>
+  <main id="view"></main>
+</div>
+
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,signInWithEmailAndPassword,signOut,onAuthStateChanged,createUserWithEmailAndPassword} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,collection,doc,getDoc,getDocs,setDoc,addDoc,updateDoc,deleteDoc,query,orderBy,where,limit,runTransaction,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+/* ===== 1. PASTE YOUR FIREBASE CONFIG HERE (Firebase console > Project settings > Your apps > Web) ===== */
+const firebaseConfig = {
+  apiKey: "YOUR_API_KEY",
+  authDomain: "YOUR_PROJECT.firebaseapp.com",
+  projectId: "YOUR_PROJECT_ID",
+  storageBucket: "YOUR_PROJECT.appspot.com",
+  messagingSenderId: "000000000000",
+  appId: "YOUR_APP_ID"
+};
+const PREFIX = "HMC"; // form number prefix, e.g. HMC/2026/00001
+
+const app = initializeApp(firebaseConfig), auth = getAuth(app), db = getFirestore(app);
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const today = () => new Date().toISOString().slice(0,10);
+const money = n => "UGX " + Math.round(+n||0).toLocaleString();
+const pad = (n,l=5) => String(n).padStart(l,"0");
+const toast = t => { const m=$("#msg"); m.textContent=t; m.style.display="block"; setTimeout(()=>m.style.display="none",2800); };
+const val = id => ($("#"+id)?.value ?? "").trim();
+const num = id => parseFloat(val(id)) || 0;
+const list = async (col, ...q) => (await getDocs(query(collection(db,col),...q))).docs.map(d=>({id:d.id,...d.data()}));
+const field = (id,label,type="text",extra="") => `<label>${label}<input id="${id}" type="${type}" ${extra}></label>`;
+const area = (id,label) => `<label>${label}<textarea id="${id}"></textarea></label>`;
+const sel = (id,label,opts) => `<label>${label}<select id="${id}">${opts.map(o=>`<option value="${esc(o)}">${esc(o)}</option>`).join("")}</select></label>`;
+const table = (heads, rows) => `<div class="wrap"><table><tr>${heads.map(h=>`<th>${h}</th>`).join("")}</tr>${rows.join("")||`<tr><td colspan="${heads.length}" style="color:var(--mute)">Nothing recorded yet.</td></tr>`}</table></div>`;
+const csv = (name, rows) => { const t = rows.map(r=>r.map(c=>`"${String(c??"").replace(/"/g,'""')}"`).join(",")).join("\n"); const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([t],{type:"text/csv"})); a.download=name; a.click(); };
+
+let me = null; // {uid,email,name,role}
+const TABS = {
+  dashboard:["Dashboard",["admin","clinician","lab","pharmacy","reception"]],
+  patients:["Patients",["admin","clinician","reception"]],
+  visits:["OPD / IPD",["admin","clinician"]],
+  stock:["Stock",["admin","pharmacy","lab"]],
+  expenses:["Expenses",["admin"]],
+  reports:["Reports",["admin"]],
+  staff:["Staff",["admin"]]
+};
+let cur = "dashboard";
+
+/* ---------- auth ---------- */
+$("#lbtn").onclick = async () => {
+  try { await signInWithEmailAndPassword(auth, val("lemail"), $("#lpass").value); }
+  catch(e){ toast("Sign-in failed: check email and password."); }
+};
+$("#out").onclick = () => signOut(auth);
+onAuthStateChanged(auth, async u => {
+  if(!u){ me=null; $("#app").classList.add("hide"); $("#login").classList.remove("hide"); return; }
+  let s = await getDoc(doc(db,"staff",u.uid));
+  if(!s.exists()){ // first ever user becomes admin
+    const any = await getDocs(query(collection(db,"staff"),limit(1)));
+    if(any.empty){ await setDoc(doc(db,"staff",u.uid),{name:u.email,email:u.email,role:"admin",active:true,created:serverTimestamp()}); s = await getDoc(doc(db,"staff",u.uid)); }
+    else { toast("Your account has no staff role yet. Ask the admin."); signOut(auth); return; }
+  }
+  me = {uid:u.uid,...s.data()};
+  if(me.active===false){ toast("This account is disabled."); signOut(auth); return; }
+  $("#who").textContent = `${me.name} (${me.role})`;
+  $("#login").classList.add("hide"); $("#app").classList.remove("hide");
+  $("#nav").innerHTML = Object.entries(TABS).filter(([k,v])=>v[1].includes(me.role)).map(([k,v])=>`<button data-t="${k}">${v[0]}</button>`).join("");
+  $("#nav").onclick = e => e.target.dataset.t && go(e.target.dataset.t);
+  go("dashboard");
+});
+function go(t){ cur=t; document.querySelectorAll("#nav button").forEach(b=>b.classList.toggle("on",b.dataset.t===t)); VIEWS[t](); }
+const view = h => $("#view").innerHTML = h;
+
+/* ---------- automatic numbering (safe against two people saving at once) ---------- */
+async function nextNo(kind){
+  const ref = doc(db,"counters",kind), yr = new Date().getFullYear();
+  return runTransaction(db, async tx => {
+    const s = await tx.get(ref), d = s.exists() ? s.data() : {year:yr,n:0};
+    const n = (d.year===yr ? d.n : 0) + 1;
+    tx.set(ref,{year:yr,n});
+    return `${PREFIX}${kind==="ipd"?"-IP":""}/${yr}/${pad(n)}`;
+  });
+}
+
+/* ---------- dashboard ---------- */
+const VIEWS = {};
+VIEWS.dashboard = async () => {
+  view(`<div class="card">Loading…</div>`);
+  const t = today(), ym = t.slice(0,7);
+  const [pts, vis, stk, exp] = await Promise.all([list("patients"), list("visits"), list("stock"), list("expenses")]);
+  const low = stk.filter(s=>s.qty<=s.reorder);
+  const mv = vis.filter(v=>v.date?.startsWith(ym));
+  view(`<div class="card"><h2>Today, ${t}</h2><div class="grid">
+    <div class="stat"><b>${vis.filter(v=>v.date===t&&v.type==="OPD").length}</b><span>OPD visits today</span></div>
+    <div class="stat"><b>${vis.filter(v=>v.type==="IPD"&&!v.discharged).length}</b><span>Patients admitted now</span></div>
+    <div class="stat"><b>${pts.length}</b><span>Registered patients</span></div>
+    <div class="stat"><b>${money(mv.reduce((a,v)=>a+(+v.fee||0),0))}</b><span>Fees this month</span></div>
+    <div class="stat"><b>${low.length}</b><span>Items at or below reorder level</span></div></div></div>
+    <div class="card"><h2>Low stock</h2>${table(["Item","In stock","Reorder at"],low.map(s=>`<tr><td>${esc(s.name)}</td><td><span class="tag r">${s.qty} ${esc(s.unit)}</span></td><td>${s.reorder}</td></tr>`))}</div>`);
+};
+
+/* ---------- patients ---------- */
+VIEWS.patients = async () => {
+  view(`<div class="card"><h2>Register patient</h2><div class="grid">
+    ${field("p_name","Name")}${field("p_age","Age","number")}${sel("p_sex","Sex",["F","M"])}${field("p_phone","Phone","tel")}
+    ${field("p_nin","NIN (optional)")}${sel("p_cat","Patient category",["N (new)","R (revisit)","F (follow-up)"])}
+    ${field("p_vil","Village")}${field("p_par","Parish")}${field("p_sub","Sub-county")}${field("p_dis","District","text",'value="Mitooma"')}
+    ${field("p_nok","Next of kin")}${field("p_nokphone","Next of kin phone","tel")}${field("p_nokrel","Relationship")}</div>
+    <div class="row"><button class="b" id="p_save">Register and generate form number</button></div></div>
+    <div class="card"><h2>Patients</h2><div class="row"><input id="p_find" placeholder="Search name, phone or form number"></div><div id="p_list"></div></div>`);
+  $("#p_save").onclick = async () => {
+    if(!val("p_name")) return toast("Enter the patient's name.");
+    const formNo = await nextNo("opd");
+    await addDoc(collection(db,"patients"),{formNo,name:val("p_name"),age:num("p_age"),sex:val("p_sex"),phone:val("p_phone"),nin:val("p_nin"),category:val("p_cat"),
+      village:val("p_vil"),parish:val("p_par"),subcounty:val("p_sub"),district:val("p_dis"),nok:val("p_nok"),nokPhone:val("p_nokphone"),nokRel:val("p_nokrel"),
+      registered:today(),by:me.name,created:serverTimestamp()});
+    toast("Registered. Form No. " + formNo); VIEWS.patients();
+  };
+  const all = await list("patients", orderBy("created","desc"), limit(300));
+  const draw = () => { const f = val("p_find").toLowerCase();
+    $("#p_list").innerHTML = table(["Form No.","Name","Age/Sex","Phone","Village","Registered"],
+      all.filter(p=>!f||[p.name,p.phone,p.formNo].join(" ").toLowerCase().includes(f)).map(p=>`<tr><td><b>${esc(p.formNo)}</b></td><td>${esc(p.name)}</td><td>${p.age}/${esc(p.sex)}</td><td>${esc(p.phone)}</td><td>${esc(p.village)}</td><td>${p.registered}</td></tr>`)); };
+  $("#p_find").oninput = draw; draw();
+};
+
+/* ---------- OPD / IPD visits ---------- */
+VIEWS.visits = async () => {
+  const pts = await list("patients", orderBy("created","desc"), limit(500));
+  view(`<div class="card"><h2>New visit</h2><div class="grid">
+    <label>Patient<select id="v_pt">${pts.map(p=>`<option value="${p.id}">${esc(p.formNo)} – ${esc(p.name)}</option>`).join("")}</select></label>
+    ${sel("v_type","Type",["OPD","IPD"])}${field("v_date","Date","date",`value="${today()}"`)}${field("v_fee","Fee charged (UGX)","number")}</div>
+    <h3>Vital signs</h3><div class="grid">${field("v_bp","BP (mmHg)","text",'placeholder="120/80"')}${field("v_pulse","Pulse (bpm)","number")}${field("v_temp","Temp (°C)","number",'step="0.1"')}
+    ${field("v_rr","RR","number")}${field("v_spo2","SpO2 (%)","number")}${field("v_wt","Weight (kg)","number")}${field("v_ht","Height (cm)","number")}${field("v_gcs","GCS total (/15)","number")}</div>
+    ${area("v_comp","Patient complaints")}${area("v_inv","Investigations / lab results")}${area("v_dx","Diagnosis")}${area("v_tx","Treatment")}
+    <div id="ipd" class="hide"><h3>Inpatient details</h3><div class="grid">${field("i_ward","Ward")}${field("i_bed","Bed number")}${field("i_prov","Provisional diagnosis")}${field("i_ref","Referred from")}</div></div>
+    <div class="row"><button class="b" id="v_save">Save visit</button></div></div>
+    <div class="card"><h2>Recent visits</h2><div id="v_list"></div></div>`);
+  $("#v_type").onchange = () => $("#ipd").classList.toggle("hide", val("v_type")!=="IPD");
+  $("#v_save").onclick = async () => {
+    const p = pts.find(x=>x.id===val("v_pt")); if(!p) return toast("Register a patient first.");
+    const type = val("v_type"), wt=num("v_wt"), ht=num("v_ht");
+    const v = {patientId:p.id,patientName:p.name,formNo:p.formNo,type,date:val("v_date"),fee:num("v_fee"),bp:val("v_bp"),pulse:num("v_pulse"),temp:num("v_temp"),rr:num("v_rr"),spo2:num("v_spo2"),
+      weight:wt,height:ht,bmi:(wt&&ht)?+(wt/((ht/100)**2)).toFixed(1):null,gcs:num("v_gcs"),complaints:val("v_comp"),investigations:val("v_inv"),diagnosis:val("v_dx"),treatment:val("v_tx"),
+      clinician:me.name,clinicianId:me.uid,created:serverTimestamp(),discharged:false};
+    if(type==="IPD"){ v.ipdNo = await nextNo("ipd"); Object.assign(v,{ward:val("i_ward"),bed:val("i_bed"),provisional:val("i_prov"),referredFrom:val("i_ref")}); }
+    await addDoc(collection(db,"visits"),v); toast(type==="IPD"?"Admitted. Inpatient No. "+v.ipdNo:"Visit saved."); VIEWS.visits();
+  };
+  const vs = await list("visits", orderBy("created","desc"), limit(60));
+  $("#v_list").innerHTML = table(["Date","Type","Patient","Diagnosis","Treatment","Clinician",""],vs.map(v=>`<tr><td>${v.date}</td><td><span class="tag">${v.type}</span>${v.ipdNo?`<br><small>${esc(v.ipdNo)}</small>`:""}</td><td>${esc(v.patientName)}<br><small>${esc(v.formNo)}</small></td><td>${esc(v.diagnosis)}</td><td>${esc(v.treatment)}</td><td>${esc(v.clinician)}</td>
+    <td>${v.type==="IPD"&&!v.discharged?`<button class="b sm" data-d="${v.id}">Discharge</button>`:v.discharged?`<span class="tag">Discharged ${v.dischargeDate||""}</span>`:""}</td></tr>`));
+  $("#v_list").onclick = async e => { const id=e.target.dataset.d; if(!id) return;
+    const st = prompt("Status at discharge (e.g. recovered, referred, absconded, died):"); if(st===null) return;
+    await updateDoc(doc(db,"visits",id),{discharged:true,dischargeDate:today(),dischargeStatus:st}); VIEWS.visits(); };
+};
+
+/* ---------- stock ---------- */
+VIEWS.stock = async () => {
+  const items = await list("stock", orderBy("name"));
+  view(`<div class="card"><h2>Add stock item</h2><div class="row">${field("s_name","Item name")}${field("s_unit","Unit (tabs, vials…)")}${field("s_re","Reorder level","number")}${field("s_price","Selling price (optional)","number")}<button class="b" id="s_add">Add item</button></div></div>
+    <div class="card"><h2>Record stock in / out</h2><div class="row">
+    <label>Item<select id="m_item">${items.map(i=>`<option value="${i.id}">${esc(i.name)} (${i.qty} ${esc(i.unit)})</option>`).join("")}</select></label>
+    ${sel("m_type","Movement",["IN (purchase / donation)","OUT (dispensed / used)","OUT (expired / damaged)"])}${field("m_qty","Quantity","number")}${field("m_cost","Total cost if purchased (UGX)","number")}${field("m_note","Supplier / patient / note")}${field("m_exp","Expiry date (for IN)","date")}
+    <button class="b" id="m_save">Save</button></div></div>
+    <div class="card"><h2>Current stock</h2><div class="row noprint"><button class="b alt sm" id="s_csv">Export CSV</button></div>
+    ${table(["Item","In stock","Reorder at","Status"],items.map(i=>`<tr><td>${esc(i.name)}</td><td>${i.qty} ${esc(i.unit)}</td><td>${i.reorder}</td><td>${i.qty<=0?'<span class="tag r">Out</span>':i.qty<=i.reorder?'<span class="tag w">Low</span>':'<span class="tag">OK</span>'}</td></tr>`))}</div>
+    <div class="card"><h2>Movement history</h2><div id="m_list"></div></div>`);
+  $("#s_add").onclick = async () => { if(!val("s_name")) return toast("Enter an item name.");
+    await addDoc(collection(db,"stock"),{name:val("s_name"),unit:val("s_unit")||"units",reorder:num("s_re"),price:num("s_price"),qty:0}); VIEWS.stock(); };
+  $("#s_csv").onclick = () => csv("stock.csv",[["Item","Qty","Unit","Reorder"],...items.map(i=>[i.name,i.qty,i.unit,i.reorder])]);
+  $("#m_save").onclick = async () => {
+    const id = val("m_item"), qty = num("m_qty"); if(!id||qty<=0) return toast("Pick an item and enter a quantity.");
+    const t = val("m_type"), isIn = t.startsWith("IN"), item = items.find(i=>i.id===id);
+    try {
+      await runTransaction(db, async tx => { const r = doc(db,"stock",id), s = await tx.get(r), q = s.data().qty + (isIn?qty:-qty);
+        if(q<0) throw new Error("neg"); tx.update(r,{qty:q}); });
+    } catch(e){ return toast(e.message==="neg"?"Not enough stock for this movement.":"Could not save."); }
+    await addDoc(collection(db,"stockMoves"),{itemId:id,item:item.name,type:t,dir:isIn?"IN":"OUT",qty,cost:isIn?num("m_cost"):0,note:val("m_note"),expiry:val("m_exp"),date:today(),by:me.name,created:serverTimestamp()});
+    toast("Stock updated."); VIEWS.stock();
+  };
+  const mv = await list("stockMoves", orderBy("created","desc"), limit(80));
+  $("#m_list").innerHTML = table(["Date","Item","Movement","Qty","Cost","Note","By"],mv.map(m=>`<tr><td>${m.date}</td><td>${esc(m.item)}</td><td><span class="tag ${m.dir==="OUT"?"w":""}">${esc(m.type)}</span></td><td>${m.qty}</td><td>${m.cost?money(m.cost):""}</td><td>${esc(m.note)}</td><td>${esc(m.by)}</td></tr>`));
+};
+
+/* ---------- expenses ---------- */
+VIEWS.expenses = async () => {
+  view(`<div class="card"><h2>Record expense</h2><div class="row">${field("e_date","Date","date",`value="${today()}"`)}${sel("e_cat","Category",["Salaries","Rent","Utilities","Transport","Medical supplies","Cleaning","Equipment","Other"])}${field("e_desc","Description")}${field("e_amt","Amount (UGX)","number")}<button class="b" id="e_save">Save</button></div>
+    <p style="color:var(--mute);margin:0">Stock purchases are costed automatically when you record stock in; do not enter them again here.</p></div>
+    <div class="card"><h2>Expenses</h2><div id="e_list"></div></div>`);
+  $("#e_save").onclick = async () => { if(num("e_amt")<=0) return toast("Enter an amount.");
+    await addDoc(collection(db,"expenses"),{date:val("e_date"),category:val("e_cat"),description:val("e_desc"),amount:num("e_amt"),by:me.name,created:serverTimestamp()}); VIEWS.expenses(); };
+  const ex = await list("expenses", orderBy("date","desc"), limit(150));
+  $("#e_list").innerHTML = table(["Date","Category","Description","Amount","By",""],ex.map(x=>`<tr><td>${x.date}</td><td>${esc(x.category)}</td><td>${esc(x.description)}</td><td>${money(x.amount)}</td><td>${esc(x.by)}</td><td><button class="b red sm" data-x="${x.id}">Delete</button></td></tr>`));
+  $("#e_list").onclick = async e => { const id=e.target.dataset.x; if(id && confirm("Delete this expense?")){ await deleteDoc(doc(db,"expenses",id)); VIEWS.expenses(); } };
+};
+
+/* ---------- reports ---------- */
+VIEWS.reports = async () => {
+  const ym = today().slice(0,7);
+  view(`<div class="card noprint"><h2>Reports</h2><div class="row">${field("r_from","From","date",`value="${ym}-01"`)}${field("r_to","To","date",`value="${today()}"`)}<button class="b" id="r_go">Generate</button><button class="b alt" onclick="print()">Print / save as PDF</button></div></div><div id="r_out"></div>`);
+  $("#r_go").onclick = async () => {
+    const a = val("r_from"), b = val("r_to"), inR = d => d >= a && d <= b;
+    const [pts, vis, ex, mv, stk, staff] = await Promise.all([list("patients"),list("visits"),list("expenses"),list("stockMoves"),list("stock"),list("staff")]);
+    const P = pts.filter(p=>inR(p.registered)), V = vis.filter(v=>inR(v.date)), E = ex.filter(x=>inR(x.date)), M = mv.filter(m=>inR(m.date));
+    const income = V.reduce((s,v)=>s+(+v.fee||0),0), opEx = E.reduce((s,x)=>s+x.amount,0), stkEx = M.filter(m=>m.dir==="IN").reduce((s,m)=>s+(m.cost||0),0);
+    const count = (arr,f) => Object.entries(arr.reduce((o,x)=>{ const k=(f(x)||"").trim().toLowerCase(); if(k) o[k]=(o[k]||0)+1; return o; },{})).sort((x,y)=>y[1]-x[1]);
+    const byCat = Object.entries(E.reduce((o,x)=>(o[x.category]=(o[x.category]||0)+x.amount,o),{}));
+    const used = Object.entries(M.filter(m=>m.dir==="OUT").reduce((o,m)=>(o[m.item]=(o[m.item]||0)+m.qty,o),{}));
+    const perClin = count(V,v=>v.clinician);
+    $("#r_out").innerHTML = `<div class="card"><h2>Hann Medical Clinic report: ${a} to ${b}</h2><div class="grid">
+      <div class="stat"><b>${P.length}</b><span>New patients registered</span></div><div class="stat"><b>${V.filter(v=>v.type==="OPD").length}</b><span>OPD visits</span></div>
+      <div class="stat"><b>${V.filter(v=>v.type==="IPD").length}</b><span>IPD admissions</span></div><div class="stat"><b>${money(income)}</b><span>Fee income</span></div>
+      <div class="stat"><b>${money(opEx+stkEx)}</b><span>Total expenses</span></div><div class="stat"><b>${money(income-opEx-stkEx)}</b><span>Net (income minus expenses)</span></div></div></div>
+      <div class="card"><h3>Expenses by category</h3>${table(["Category","Amount"],[...byCat.map(([c,n])=>`<tr><td>${esc(c)}</td><td>${money(n)}</td></tr>`),`<tr><td>Stock purchases</td><td>${money(stkEx)}</td></tr>`])}</div>
+      <div class="card"><h3>Top diagnoses</h3>${table(["Diagnosis","Cases"],count(V,v=>v.diagnosis).slice(0,15).map(([d,n])=>`<tr><td>${esc(d)}</td><td>${n}</td></tr>`))}</div>
+      <div class="card"><h3>Stock used (out)</h3>${table(["Item","Quantity out"],used.map(([i,n])=>`<tr><td>${esc(i)}</td><td>${n}</td></tr>`))}<h3>Items to reorder</h3>${table(["Item","In stock","Reorder at"],stk.filter(s=>s.qty<=s.reorder).map(s=>`<tr><td>${esc(s.name)}</td><td>${s.qty}</td><td>${s.reorder}</td></tr>`))}</div>
+      <div class="card"><h3>Staff activity (visits attended)</h3>${table(["Clinician","Visits"],perClin.map(([c,n])=>`<tr><td>${esc(c)}</td><td>${n}</td></tr>`))}</div>
+      <div class="card noprint"><button class="b alt" id="r_csv">Export visits as CSV</button></div>`;
+    $("#r_csv").onclick = () => csv(`visits_${a}_${b}.csv`,[["Date","Type","Form No","Inpatient No","Patient","Diagnosis","Treatment","Fee","Clinician"],...V.map(v=>[v.date,v.type,v.formNo,v.ipdNo,v.patientName,v.diagnosis,v.treatment,v.fee,v.clinician])]);
+  };
+  $("#r_go").click();
+};
+
+/* ---------- staff ---------- */
+VIEWS.staff = async () => {
+  view(`<div class="card"><h2>Add staff account</h2><div class="row">${field("t_name","Full name")}${field("t_email","Email","email")}${field("t_pass","Temporary password","text")}${sel("t_role","Role",["clinician","reception","pharmacy","lab","admin"])}<button class="b" id="t_add">Create</button></div>
+    <p style="color:var(--mute);margin:0">Creating an account signs you in as the new user. Sign back in as admin afterwards (or create accounts in the Firebase console).</p></div>
+    <div class="card"><h2>Staff</h2><div id="t_list"></div></div>`);
+  $("#t_add").onclick = async () => {
+    if(!val("t_email")||val("t_pass").length<6) return toast("Email and a password of 6+ characters are required.");
+    const c = await createUserWithEmailAndPassword(auth,val("t_email"),val("t_pass"));
+    await setDoc(doc(db,"staff",c.user.uid),{name:val("t_name"),email:val("t_email"),role:val("t_role"),active:true,created:serverTimestamp()});
+    toast("Staff added. Sign in again as admin.");
+  };
+  const st = await list("staff");
+  $("#t_list").innerHTML = table(["Name","Email","Role","Status",""],st.map(s=>`<tr><td>${esc(s.name)}</td><td>${esc(s.email)}</td><td>${esc(s.role)}</td><td>${s.active===false?'<span class="tag r">Disabled</span>':'<span class="tag">Active</span>'}</td><td><button class="b alt sm" data-s="${s.id}" data-a="${s.active===false?1:0}">${s.active===false?"Enable":"Disable"}</button></td></tr>`));
+  $("#t_list").onclick = async e => { const id=e.target.dataset.s; if(!id||id===me.uid) return; await updateDoc(doc(db,"staff",id),{active:e.target.dataset.a==="1"}); VIEWS.staff(); };
+};
+</script>
+</body>
+</html>
