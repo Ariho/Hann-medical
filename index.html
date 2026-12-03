@@ -135,7 +135,15 @@ const VIEWS = {};
 VIEWS.dashboard = async () => {
   view(`<div class="card">Loading…</div>`);
   const t = today(), ym = t.slice(0,7);
-  const [pts, vis, stk, exp] = await Promise.all([list("patients"), list("visits"), list("stock"), list("expenses")]);
+  const rec = me.role==="reception";
+  const [pts, vis, stk] = await Promise.all([list("patients"), list("visits"), rec?[]:list("stock")]);
+  if(rec){ const mine = pts.filter(p=>p.registered===t);
+    return view(`<div class="card"><h2>Today, ${t}</h2><div class="grid">
+      <div class="stat"><b>${mine.length}</b><span>Patients registered today</span></div>
+      <div class="stat"><b>${vis.filter(v=>v.date===t&&v.type==="OPD").length}</b><span>OPD visits today</span></div>
+      <div class="stat"><b>${vis.filter(v=>v.type==="IPD"&&!v.discharged).length}</b><span>Patients admitted now</span></div>
+      <div class="stat"><b>${pts.length}</b><span>Registered patients</span></div></div></div>
+      <div class="card"><h2>Registered today</h2>${table(["Form No.","Name","Age/Sex","Phone"],mine.map(p=>`<tr><td><b>${esc(p.formNo)}</b></td><td>${esc(p.name)}</td><td>${p.age}/${esc(p.sex)}</td><td>${esc(p.phone)}</td></tr>`))}</div>`); }
   const low = stk.filter(s=>s.reorder>0&&s.qty<=s.reorder);
   const mv = vis.filter(v=>v.date?.startsWith(ym));
   view(`<div class="card"><h2>Today, ${t}</h2><div class="grid">
