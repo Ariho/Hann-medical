@@ -50,7 +50,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;p
 
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import {getAuth,signInWithEmailAndPassword,signOut,onAuthStateChanged,createUserWithEmailAndPassword} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getAuth,signInWithEmailAndPassword,signOut,onAuthStateChanged,createUserWithEmailAndPassword,sendPasswordResetEmail,updatePassword,reauthenticateWithCredential,EmailAuthProvider} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {getFirestore,collection,doc,getDoc,getDocs,setDoc,addDoc,updateDoc,deleteDoc,query,orderBy,where,limit,runTransaction,writeBatch,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* ===== 1. PASTE YOUR FIREBASE CONFIG HERE (Firebase console > Project settings > Your apps > Web) ===== */
@@ -65,6 +65,7 @@ const firebaseConfig = {
 const PREFIX = "HMC"; // form number prefix, e.g. HMC/2026/00001
 
 const app = initializeApp(firebaseConfig), auth = getAuth(app), db = getFirestore(app);
+let app2; const second = () => getAuth(app2 ??= initializeApp(firebaseConfig,"second")); // used to create accounts without signing the admin out
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const today = () => new Date().toISOString().slice(0,10);
@@ -88,7 +89,8 @@ const TABS = {
   stock:["Stock",["admin","pharmacy","lab"]],
   expenses:["Expenses",["admin"]],
   reports:["Reports",["admin"]],
-  staff:["Staff",["admin"]]
+  staff:["Staff",["admin"]],
+  account:["My password",["admin","clinician","lab","pharmacy","reception"]]
 };
 let cur = "dashboard";
 
@@ -323,19 +325,50 @@ VIEWS.reports = async () => {
 };
 
 /* ---------- staff ---------- */
+const ROLES = ["clinician","reception","pharmacy","lab","admin"];
 VIEWS.staff = async () => {
-  view(`<div class="card"><h2>Add staff account</h2><div class="row">${field("t_name","Full name")}${field("t_email","Email","email")}${field("t_pass","Temporary password","text")}${sel("t_role","Role",["clinician","reception","pharmacy","lab","admin"])}<button class="b" id="t_add">Create</button></div>
-    <p style="color:var(--mute);margin:0">Creating an account signs you in as the new user. Sign back in as admin afterwards (or create accounts in the Firebase console).</p></div>
+  let editId = null;
+  view(`<div class="card"><h2 id="t_title">Add staff account</h2><div class="row">${field("t_name","Full name")}${field("t_email","Email (used to sign in)","email")}${field("t_phone","Phone","tel")}${field("t_pass","Temporary password","text")}${sel("t_role","Role",ROLES)}<button class="b" id="t_add">Create</button><button class="b alt hide" id="t_cancel">Cancel</button></div>
+    <p style="color:var(--mute);margin:0">New accounts are created without signing you out. The email is the login name, so it cannot be changed here. To change someone's password, use “Send password reset” in the list below.</p></div>
     <div class="card"><h2>Staff</h2><div id="t_list"></div></div>`);
+  $("#t_cancel").onclick = () => VIEWS.staff();
   $("#t_add").onclick = async () => {
+    if(!val("t_name")) return toast("Enter the full name.");
+    if(editId){
+      await updateDoc(doc(db,"staff",editId),{name:val("t_name"),phone:val("t_phone"),role:val("t_role")});
+      toast("Staff updated."); return VIEWS.staff();
+    }
     if(!val("t_email")||val("t_pass").length<6) return toast("Email and a password of 6+ characters are required.");
-    const c = await createUserWithEmailAndPassword(auth,val("t_email"),val("t_pass"));
-    await setDoc(doc(db,"staff",c.user.uid),{name:val("t_name"),email:val("t_email"),role:val("t_role"),active:true,created:serverTimestamp()});
-    toast("Staff added. Sign in again as admin.");
+    try {
+      const c = await createUserWithEmailAndPassword(second(),val("t_email"),val("t_pass"));
+      await signOut(second());
+      await setDoc(doc(db,"staff",c.user.uid),{name:val("t_name"),email:val("t_email"),phone:val("t_phone"),role:val("t_role"),active:true,created:serverTimestamp()});
+      toast("Staff added."); VIEWS.staff();
+    } catch(e){ toast(e.code==="auth/email-already-in-use"?"That email already has an account.":"Could not create the account."); }
   };
   const st = await list("staff");
-  $("#t_list").innerHTML = table(["Name","Email","Role","Status",""],st.map(s=>`<tr><td>${esc(s.name)}</td><td>${esc(s.email)}</td><td>${esc(s.role)}</td><td>${s.active===false?'<span class="tag r">Disabled</span>':'<span class="tag">Active</span>'}</td><td><button class="b alt sm" data-s="${s.id}" data-a="${s.active===false?1:0}">${s.active===false?"Enable":"Disable"}</button></td></tr>`));
-  $("#t_list").onclick = async e => { const id=e.target.dataset.s; if(!id||id===me.uid) return; await updateDoc(doc(db,"staff",id),{active:e.target.dataset.a==="1"}); VIEWS.staff(); };
+  $("#t_list").innerHTML = table(["Name","Email","Phone","Role","Status",""],st.map(s=>`<tr><td>${esc(s.name)}</td><td>${esc(s.email)}</td><td>${esc(s.phone)}</td><td>${esc(s.role)}</td><td>${s.active===false?'<span class="tag r">Disabled</span>':'<span class="tag">Active</span>'}</td>
+    <td style="white-space:nowrap"><button class="b alt sm" data-ed="${s.id}">Edit</button> <button class="b alt sm" data-r="${s.id}">Send password reset</button>${s.id===me.uid?"":` <button class="b alt sm" data-s="${s.id}" data-a="${s.active===false?1:0}">${s.active===false?"Enable":"Disable"}</button>`}</td></tr>`));
+  $("#t_list").onclick = async e => { const d = e.target.dataset;
+    if(d.ed){ const s = st.find(x=>x.id===d.ed); if(!s) return; editId = s.id;
+      $("#t_name").value = s.name||""; $("#t_phone").value = s.phone||""; $("#t_role").value = s.role; $("#t_email").value = s.email||"";
+      $("#t_email").disabled = $("#t_pass").disabled = true; $("#t_pass").value = ""; $("#t_role").disabled = s.id===me.uid; // you cannot change your own role
+      $("#t_title").textContent = "Edit staff: " + s.name; $("#t_add").textContent = "Save changes"; $("#t_cancel").classList.remove("hide"); scrollTo({top:0,behavior:"smooth"}); }
+    if(d.r){ const s = st.find(x=>x.id===d.r); if(!s||!confirm(`Send a password reset email to ${s.email}?`)) return;
+      try { await sendPasswordResetEmail(auth,s.email); toast("Reset email sent to "+s.email); } catch(err){ toast("Could not send the reset email."); } }
+    if(d.s){ await updateDoc(doc(db,"staff",d.s),{active:d.a==="1"}); VIEWS.staff(); }
+  };
+};
+
+/* ---------- my password (every user) ---------- */
+VIEWS.account = () => {
+  view(`<div class="card" style="max-width:420px"><h2>Change my password</h2>${field("c_old","Current password","password")}<br>${field("c_new","New password (6+ characters)","password")}<br><button class="b" id="c_go">Change password</button></div>`);
+  $("#c_go").onclick = async () => {
+    if(val("c_new").length<6) return toast("The new password needs 6+ characters.");
+    try { const u = auth.currentUser; await reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email,$("#c_old").value)); await updatePassword(u,$("#c_new").value);
+      $("#c_old").value = $("#c_new").value = ""; toast("Password changed."); }
+    catch(e){ toast("Could not change it. Check your current password."); }
+  };
 };
 </script>
 </body>
