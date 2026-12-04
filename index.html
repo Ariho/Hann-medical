@@ -29,23 +29,30 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;p
 #login{max-width:340px;margin:12vh auto}#msg{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 18px;border-radius:6px;display:none;z-index:9}
 .hide{display:none!important}
 @media print{header,nav,.noprint{display:none!important}body{background:#fff}.card{border:0}}
+footer{text-align:center;color:var(--mute);font-size:12px;padding:16px}
+.brand{display:flex;align-items:center;gap:10px}#login .brand{justify-content:center;margin-bottom:4px}#login h2{margin:0;text-align:center}#login .motto{text-align:center;color:var(--mute);font-size:12px;letter-spacing:.12em;margin:0 0 14px}
+.card{box-shadow:0 1px 2px rgba(15,92,90,.06)}tr:hover td{background:#f8fbfa}button:disabled{opacity:.55;cursor:wait}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--blue);outline-offset:0;border-color:var(--blue)}
+#sheet{display:none}#sheet .lh{display:flex;gap:14px;align-items:center;border-bottom:3px solid #0f5c5a;padding-bottom:10px;margin-bottom:14px}#sheet h1{margin:0;font-size:22px;color:#0f5c5a}#sheet table td,#sheet table th{border:1px solid #bbb}#sheet .sig{margin-top:40px}#sheet h3{margin:14px 0 4px}
+@media print{body.printing #app,body.printing #login{display:none!important}body.printing #sheet{display:block;padding:10mm;font-size:13px}}
 </style>
 </head>
 <body>
-<div id="msg"></div>
+<div id="msg" role="status"></div>
+<div id="sheet"></div>
 
 <div id="login" class="card hide">
-  <h2>Hann Medical Clinic</h2>
-  <p style="color:var(--mute);margin-top:0">Sign in with your staff account.</p>
+  <div class="brand"><svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="#0f5c5a"/><path d="M21 12h6v9h9v6h-9v9h-6v-9h-9v-6h9z" fill="#fff"/></svg></div><h2>Hann Medical Clinic</h2><p class="motto">AMAGARA OMUBWIJWIRE</p>
   <label>Email<input id="lemail" type="email" autocomplete="username"></label><br>
   <label>Password<input id="lpass" type="password" autocomplete="current-password"></label><br>
   <button class="b" id="lbtn">Sign in</button>
 </div>
 
 <div id="app" class="hide">
-  <header><h1>Hann Medical Clinic<small>Kati, Kanyabwanga, Mitooma District</small></h1><span id="who"></span><button class="b alt sm" id="out">Sign out</button></header>
+  <header><div class="brand"><svg viewBox="0 0 48 48" width="34" height="34" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="#fff"/><path d="M21 12h6v9h9v6h-9v9h-6v-9h-9v-6h9z" fill="#0f5c5a"/></svg></div><h1>Hann Medical Clinic<small>Kati, Kanyabwanga, Mitooma District</small></h1><span id="who"></span><button class="b alt sm" id="out">Sign out</button></header>
   <nav id="nav"></nav>
   <main id="view"></main>
+  <footer class="noprint">Hann Medical Clinic Management System · Patient records are confidential</footer>
 </div>
 
 <script type="module">
@@ -90,6 +97,7 @@ const TABS = {
   expenses:["Expenses",["admin"]],
   reports:["Reports",["admin"]],
   staff:["Staff",["admin"]],
+  audit:["Activity log",["admin"]],
   account:["My password",["admin","clinician","lab","pharmacy","reception"]]
 };
 let cur = "dashboard";
@@ -114,10 +122,30 @@ onAuthStateChanged(auth, async u => {
   $("#login").classList.add("hide"); $("#app").classList.remove("hide");
   $("#nav").innerHTML = Object.entries(TABS).filter(([k,v])=>v[1].includes(me.role)).map(([k,v])=>`<button data-t="${k}">${v[0]}</button>`).join("");
   $("#nav").onclick = e => e.target.dataset.t && go(e.target.dataset.t);
-  go("dashboard");
+  go("dashboard"); bump(); audit("Signed in");
 });
 function go(t){ cur=t; document.querySelectorAll("#nav button").forEach(b=>b.classList.toggle("on",b.dataset.t===t)); VIEWS[t](); }
 const view = h => $("#view").innerHTML = h;
+const audit = (action, detail="") => addDoc(collection(db,"audit"),{action,detail,by:me?.name||"",uid:me?.uid||"",created:serverTimestamp()}).catch(()=>{});
+// sign out after 20 minutes without activity (shared clinic computers)
+let idle; const bump = () => { clearTimeout(idle); if(me) idle = setTimeout(()=>{ toast("Signed out after 20 minutes of inactivity."); signOut(auth); }, 20*60*1000); };
+["click","keydown","touchstart"].forEach(ev=>addEventListener(ev,bump));
+addEventListener("unhandledrejection",e=>toast(e.reason?.code==="permission-denied"?"You do not have permission to do that.":"Something went wrong. Check your connection and try again."));
+// stop double-clicks on action buttons
+document.addEventListener("click",e=>{ const b=e.target.closest("button.b"); if(b) setTimeout(()=>{ b.disabled=true; setTimeout(()=>b.disabled=false,1500); },0); },true);
+/* ---------- printing on clinic letterhead ---------- */
+const CLINIC = {name:"Hann Medical Clinic",addr:"Kati, Kanyabwanga, Mitooma District",tel:"0777402966 / 0756060966",email:"anxiousta5@gmail.com",motto:"AMAGARA OMUBWIJWIRE"};
+function printSheet(inner){
+  $("#sheet").innerHTML = `<div class="lh"><svg viewBox="0 0 48 48" width="54" height="54" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="#0f5c5a"/><path d="M21 12h6v9h9v6h-9v9h-6v-9h-9v-6h9z" fill="#fff"/></svg><div><h1>${CLINIC.name}</h1><div>${CLINIC.addr}</div><div>Tel: ${CLINIC.tel} · ${CLINIC.email}</div><em>${CLINIC.motto}</em></div></div>${inner}<div class="sig">Clinician: ${esc("________________________")}</div>`;
+  document.body.classList.add("printing"); window.onafterprint = () => document.body.classList.remove("printing"); print();
+}
+function printVisit(v, pts){
+  const p = pts.find(x=>x.id===v.patientId) || {}, row = (k,x) => `<tr><th style="width:30%">${k}</th><td>${esc(x)}</td></tr>`, ip = v.type==="IPD";
+  printSheet(`<h2>${ip?"INPATIENT TREATMENT SHEET":"OUTPATIENT (OPD) FORM"}</h2><table>${row("Form No.",v.formNo)}${ip?row("Inpatient No.",v.ipdNo)+row("Ward / Bed",(v.ward||"")+" / "+(v.bed||"")):""}${row("Date",v.date)}${row("Name",v.patientName)}${row("Age / Sex",(p.age??"")+" / "+(p.sex||""))}${row("Phone",p.phone)}${row("Address",[p.village,p.parish,p.subcounty,p.district].filter(Boolean).join(", "))}${row("Next of kin",[p.nok,p.nokPhone].filter(Boolean).join(" · "))}</table>
+    <h3>Vital signs</h3><table>${row("BP / Pulse / Temp",`${v.bp||"-"} mmHg · ${v.pulse||"-"} bpm · ${v.temp||"-"} °C`)}${row("RR / SpO2 / GCS",`${v.rr||"-"} · ${v.spo2||"-"} % · ${v.gcs||"-"}/15`)}${row("Weight / Height / BMI",`${v.weight||"-"} kg · ${v.height||"-"} cm · ${v.bmi??"-"}`)}</table>
+    <h3>Complaints</h3><p>${esc(v.complaints)}</p><h3>Investigations</h3><p>${esc(v.investigations)}</p><h3>Diagnosis</h3><p>${esc(v.diagnosis)}</p><h3>Treatment</h3><p>${esc(v.treatment)}</p>
+    ${v.fee?`<h3>Fee paid</h3><p>${money(v.fee)}</p>`:""}<p>Clinician: ${esc(v.clinician)}</p>`);
+}
 
 /* ---------- automatic numbering (safe against two people saving at once) ---------- */
 async function nextNo(kind){
@@ -170,17 +198,21 @@ VIEWS.patients = async () => {
   $("#p_cancel").onclick = () => VIEWS.patients();
   $("#p_save").onclick = async () => {
     if(!val("p_name")) return toast("Enter the patient's name.");
+    if(val("p_age")!=="" && (num("p_age")<0||num("p_age")>120)) return toast("Enter a valid age (0 to 120).");
+    const ph = val("p_phone").replace(/\s/g,""); if(ph && !/^(\+?256|0)\d{9}$/.test(ph)) return toast("Enter a valid phone number, e.g. 0772123456.");
+    const dup = !editId && ph && all.find(x=>x.phone===val("p_phone") && x.name.toLowerCase()===val("p_name").toLowerCase());
+    if(dup && !confirm(`${dup.name} (${dup.formNo}) is already registered with this phone number. Register again?`)) return;
     if(editId){ // admin only: update the record, and the name shown on that patient's visits
       if(!admin) return;
       const d = data();
       await updateDoc(doc(db,"patients",editId),{...d,editedBy:me.name,edited:serverTimestamp()});
       const vs = await getDocs(query(collection(db,"visits"),where("patientId","==",editId)));
       if(!vs.empty){ const b = writeBatch(db); vs.docs.forEach(x=>b.update(x.ref,{patientName:d.name})); await b.commit(); }
-      toast("Patient updated."); return VIEWS.patients();
+      audit("Edited patient",`${editId} ${d.name}`); toast("Patient updated."); return VIEWS.patients();
     }
     const formNo = await nextNo("opd");
     await addDoc(collection(db,"patients"),{formNo,...data(),registered:today(),by:me.name,created:serverTimestamp()});
-    toast("Registered. Form No. " + formNo); VIEWS.patients();
+    audit("Registered patient",formNo); toast("Registered. Form No. " + formNo); VIEWS.patients();
   };
   let all = await list("patients", orderBy("created","desc"), limit(300));
   const draw = () => { const f = val("p_find").toLowerCase();
@@ -195,7 +227,7 @@ VIEWS.patients = async () => {
       scrollTo({top:0,behavior:"smooth"}); }
     if(xid){ const p = all.find(x=>x.id===xid); if(!p) return;
       if(!confirm(`Delete ${p.name} (${p.formNo})? This cannot be undone. Their past visits stay in the records.`)) return;
-      await deleteDoc(doc(db,"patients",xid)); all = all.filter(x=>x.id!==xid); draw(); toast("Patient deleted."); }
+      audit("Deleted patient",`${p.formNo} ${p.name}`); await deleteDoc(doc(db,"patients",xid)); all = all.filter(x=>x.id!==xid); draw(); toast("Patient deleted."); }
   };
 };
 
@@ -214,6 +246,9 @@ VIEWS.visits = async () => {
   $("#v_type").onchange = () => $("#ipd").classList.toggle("hide", val("v_type")!=="IPD");
   $("#v_save").onclick = async () => {
     const p = pts.find(x=>x.id===val("v_pt")); if(!p) return toast("Register a patient first.");
+    if(val("v_bp") && !/^\d{2,3}\/\d{2,3}$/.test(val("v_bp"))) return toast("Enter BP like 120/80.");
+    if(val("v_temp") && (num("v_temp")<30||num("v_temp")>45)) return toast("Temperature should be between 30 and 45 °C.");
+    if(val("v_spo2") && num("v_spo2")>100) return toast("SpO2 cannot be above 100%.");
     const type = val("v_type"), wt=num("v_wt"), ht=num("v_ht");
     const v = {patientId:p.id,patientName:p.name,formNo:p.formNo,type,date:val("v_date"),fee:num("v_fee"),bp:val("v_bp"),pulse:num("v_pulse"),temp:num("v_temp"),rr:num("v_rr"),spo2:num("v_spo2"),
       weight:wt,height:ht,bmi:(wt&&ht)?+(wt/((ht/100)**2)).toFixed(1):null,gcs:num("v_gcs"),complaints:val("v_comp"),investigations:val("v_inv"),diagnosis:val("v_dx"),treatment:val("v_tx"),
@@ -223,10 +258,10 @@ VIEWS.visits = async () => {
   };
   const vs = await list("visits", orderBy("created","desc"), limit(60));
   $("#v_list").innerHTML = table(["Date","Type","Patient","Diagnosis","Treatment","Clinician",""],vs.map(v=>`<tr><td>${v.date}</td><td><span class="tag">${v.type}</span>${v.ipdNo?`<br><small>${esc(v.ipdNo)}</small>`:""}</td><td>${esc(v.patientName)}<br><small>${esc(v.formNo)}</small></td><td>${esc(v.diagnosis)}</td><td>${esc(v.treatment)}</td><td>${esc(v.clinician)}</td>
-    <td>${v.type==="IPD"&&!v.discharged?`<button class="b sm" data-d="${v.id}">Discharge</button>`:v.discharged?`<span class="tag">Discharged ${v.dischargeDate||""}</span>`:""}</td></tr>`));
-  $("#v_list").onclick = async e => { const id=e.target.dataset.d; if(!id) return;
+    <td style="white-space:nowrap"><button class="b alt sm" data-p="${v.id}">Print</button> ${v.type==="IPD"&&!v.discharged?`<button class="b sm" data-d="${v.id}">Discharge</button>`:v.discharged?`<span class="tag">Discharged ${v.dischargeDate||""}</span>`:""}</td></tr>`));
+  $("#v_list").onclick = async e => { if(e.target.dataset.p) return printVisit(vs.find(x=>x.id===e.target.dataset.p),pts); const id=e.target.dataset.d; if(!id) return;
     const st = prompt("Status at discharge (e.g. recovered, referred, absconded, died):"); if(st===null) return;
-    await updateDoc(doc(db,"visits",id),{discharged:true,dischargeDate:today(),dischargeStatus:st}); VIEWS.visits(); };
+    audit("Discharged inpatient",vs.find(x=>x.id===id)?.patientName||id); await updateDoc(doc(db,"visits",id),{discharged:true,dischargeDate:today(),dischargeStatus:st}); VIEWS.visits(); };
 };
 
 /* ---------- stock ---------- */
@@ -256,7 +291,7 @@ VIEWS.stock = async () => {
   ["f_find","f_cat","f_st"].forEach(x=>$("#"+x).oninput=draw); draw();
   $("#s_tbl").onchange = async e => { const t=e.target; if(!t.classList.contains("pi")) return;
     const v = Math.max(0,+t.value||0); await updateDoc(doc(db,"stock",t.dataset.id),{[t.dataset.f]:v});
-    items.find(i=>i.id===t.dataset.id)[t.dataset.f]=v; toast("Saved."); };
+    const it=items.find(i=>i.id===t.dataset.id); it[t.dataset.f]=v; audit("Changed "+t.dataset.f,`${it.name} → ${v}`); toast("Saved."); };
   if(admin) $("#s_imp").onclick = async () => {
     if(!confirm(`Import ${DRUGS.length} items into the stock list?`)) return;
     const key = i => (i.category||"")+"|"+i.name.toLowerCase(), have = new Set(items.map(key));
@@ -274,7 +309,7 @@ VIEWS.stock = async () => {
       n++; await flush();
     }
     if(c) await batch.commit();
-    toast(`Imported ${n} new items`+(fx?`, corrected ${fx} earlier ones.`:".")); VIEWS.stock();
+    audit("Imported drug list",`${n} new, ${fx} corrected`); toast(`Imported ${n} new items`+(fx?`, corrected ${fx} earlier ones.`:".")); VIEWS.stock();
   };
   $("#s_add").onclick = async () => { if(!val("s_name")) return toast("Enter an item name.");
     await addDoc(collection(db,"stock"),{name:val("s_name"),category:val("s_cat"),unit:val("s_unit")||UNIT[val("s_cat")],reorder:num("s_re"),buyPrice:num("s_buy"),price:num("s_price"),qty:0}); VIEWS.stock(); };
@@ -287,7 +322,7 @@ VIEWS.stock = async () => {
         if(q<0) throw new Error("neg"); tx.update(r,{qty:q}); });
     } catch(e){ return toast(e.message==="neg"?"Not enough stock for this movement.":"Could not save."); }
     await addDoc(collection(db,"stockMoves"),{itemId:id,item:item.name,type:t,dir:isIn?"IN":"OUT",qty,cost:isIn?num("m_cost"):0,sellValue:t.startsWith("OUT (dispensed")?qty*(item.price||0):0,note:val("m_note"),expiry:val("m_exp"),date:today(),by:me.name,created:serverTimestamp()});
-    toast("Stock updated."); VIEWS.stock();
+    audit("Stock "+t,`${item.name} × ${qty}`); toast("Stock updated."); VIEWS.stock();
   };
   const mv = await list("stockMoves", orderBy("created","desc"), limit(80));
   $("#m_list").innerHTML = table(["Date","Item","Movement","Qty","Cost","Sale value","Note","By"],mv.map(m=>`<tr><td>${m.date}</td><td>${esc(m.item)}</td><td><span class="tag ${m.dir==="OUT"?"w":""}">${esc(m.type)}</span></td><td>${m.qty}</td><td>${m.cost?money(m.cost):""}</td><td>${m.sellValue?money(m.sellValue):""}</td><td>${esc(m.note)}</td><td>${esc(m.by)}</td></tr>`));
@@ -302,7 +337,7 @@ VIEWS.expenses = async () => {
     await addDoc(collection(db,"expenses"),{date:val("e_date"),category:val("e_cat"),description:val("e_desc"),amount:num("e_amt"),by:me.name,created:serverTimestamp()}); VIEWS.expenses(); };
   const ex = await list("expenses", orderBy("date","desc"), limit(150));
   $("#e_list").innerHTML = table(["Date","Category","Description","Amount","By",""],ex.map(x=>`<tr><td>${x.date}</td><td>${esc(x.category)}</td><td>${esc(x.description)}</td><td>${money(x.amount)}</td><td>${esc(x.by)}</td><td><button class="b red sm" data-x="${x.id}">Delete</button></td></tr>`));
-  $("#e_list").onclick = async e => { const id=e.target.dataset.x; if(id && confirm("Delete this expense?")){ await deleteDoc(doc(db,"expenses",id)); VIEWS.expenses(); } };
+  $("#e_list").onclick = async e => { const id=e.target.dataset.x; if(id && confirm("Delete this expense?")){ { const x=ex.find(y=>y.id===id); audit("Deleted expense",`${x?.date} ${x?.category} ${x?.amount}`); } await deleteDoc(doc(db,"expenses",id)); VIEWS.expenses(); } };
 };
 
 /* ---------- reports ---------- */
@@ -332,6 +367,13 @@ VIEWS.reports = async () => {
   $("#r_go").click();
 };
 
+/* ---------- activity log ---------- */
+VIEWS.audit = async () => {
+  view(`<div class="card"><h2>Activity log</h2><p style="margin-top:0;color:var(--mute)">The latest 200 actions: who changed what, and when.</p><div id="a_list"></div></div>`);
+  const a = await list("audit", orderBy("created","desc"), limit(200));
+  $("#a_list").innerHTML = table(["When","Who","Action","Details"],a.map(x=>`<tr><td>${x.created?.toDate?.().toLocaleString()||""}</td><td>${esc(x.by)}</td><td>${esc(x.action)}</td><td>${esc(x.detail)}</td></tr>`));
+};
+
 /* ---------- staff ---------- */
 const ROLES = ["clinician","reception","pharmacy","lab","admin"];
 VIEWS.staff = async () => {
@@ -344,14 +386,14 @@ VIEWS.staff = async () => {
     if(!val("t_name")) return toast("Enter the full name.");
     if(editId){
       await updateDoc(doc(db,"staff",editId),{name:val("t_name"),phone:val("t_phone"),role:val("t_role")});
-      toast("Staff updated."); return VIEWS.staff();
+      audit("Edited staff",`${val("t_name")} → ${val("t_role")}`); toast("Staff updated."); return VIEWS.staff();
     }
     if(!val("t_email")||val("t_pass").length<6) return toast("Email and a password of 6+ characters are required.");
     try {
       const c = await createUserWithEmailAndPassword(second(),val("t_email"),val("t_pass"));
       await signOut(second());
       await setDoc(doc(db,"staff",c.user.uid),{name:val("t_name"),email:val("t_email"),phone:val("t_phone"),role:val("t_role"),active:true,created:serverTimestamp()});
-      toast("Staff added."); VIEWS.staff();
+      audit("Added staff",`${val("t_name")} (${val("t_role")})`); toast("Staff added."); VIEWS.staff();
     } catch(e){ toast(e.code==="auth/email-already-in-use"?"That email already has an account.":"Could not create the account."); }
   };
   const st = await list("staff");
@@ -363,8 +405,8 @@ VIEWS.staff = async () => {
       $("#t_email").disabled = $("#t_pass").disabled = true; $("#t_pass").value = ""; $("#t_role").disabled = s.id===me.uid; // you cannot change your own role
       $("#t_title").textContent = "Edit staff: " + s.name; $("#t_add").textContent = "Save changes"; $("#t_cancel").classList.remove("hide"); scrollTo({top:0,behavior:"smooth"}); }
     if(d.r){ const s = st.find(x=>x.id===d.r); if(!s||!confirm(`Send a password reset email to ${s.email}?`)) return;
-      try { await sendPasswordResetEmail(auth,s.email); toast("Reset email sent to "+s.email); } catch(err){ toast("Could not send the reset email."); } }
-    if(d.s){ await updateDoc(doc(db,"staff",d.s),{active:d.a==="1"}); VIEWS.staff(); }
+      try { await sendPasswordResetEmail(auth,s.email); audit("Sent password reset",s.email); toast("Reset email sent to "+s.email); } catch(err){ toast("Could not send the reset email."); } }
+    if(d.s){ audit(d.a==="1"?"Enabled staff":"Disabled staff",st.find(x=>x.id===d.s)?.name); await updateDoc(doc(db,"staff",d.s),{active:d.a==="1"}); VIEWS.staff(); }
   };
 };
 
