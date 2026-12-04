@@ -165,9 +165,10 @@ VIEWS.dashboard = async () => {
   const t = today(), ym = t.slice(0,7);
   const rec = me.role==="reception";
   const [pts, vis, stk] = await Promise.all([list("patients"), list("visits"), rec?[]:list("stock")]);
-  if(rec){ const mine = pts.filter(p=>p.registered===t);
+  if(rec){ const mine = pts.filter(p=>p.registered===t), wait = (await list("checkins", where("date","==",t))).filter(c=>c.status==="waiting");
     return view(`<div class="card"><h2>Today, ${t}</h2><div class="grid">
       <div class="stat"><b>${mine.length}</b><span>Patients registered today</span></div>
+      <div class="stat"><b>${wait.length}</b><span>Waiting for clinician</span></div>
       <div class="stat"><b>${vis.filter(v=>v.date===t&&v.type==="OPD").length}</b><span>OPD visits today</span></div>
       <div class="stat"><b>${vis.filter(v=>v.type==="IPD"&&!v.discharged).length}</b><span>Patients admitted now</span></div>
       <div class="stat"><b>${pts.length}</b><span>Registered patients</span></div></div></div>
@@ -191,6 +192,7 @@ VIEWS.patients = async () => {
     ${field("p_nin","NIN (optional)")}${sel("p_cat","Patient category",["N (new)","R (revisit)","F (follow-up)"])}
     ${field("p_vil","Village")}${field("p_par","Parish")}${field("p_sub","Sub-county")}${field("p_dis","District","text",'value="Mitooma"')}
     ${field("p_nok","Next of kin")}${field("p_nokphone","Next of kin phone","tel")}${field("p_nokrel","Relationship")}</div>
+    <div id="p_match"></div>
     <div class="row"><button class="b" id="p_save">Register and generate form number</button><button class="b alt hide" id="p_cancel">Cancel edit</button></div></div>
     <div class="card"><h2>Patients</h2><div class="row"><input id="p_find" placeholder="Search name, phone or form number"></div><div id="p_list"></div></div>`);
   const map = {p_name:"name",p_age:"age",p_sex:"sex",p_phone:"phone",p_nin:"nin",p_cat:"category",p_vil:"village",p_par:"parish",p_sub:"subcounty",p_dis:"district",p_nok:"nok",p_nokphone:"nokPhone",p_nokrel:"nokRel"};
@@ -215,11 +217,23 @@ VIEWS.patients = async () => {
     audit("Registered patient",formNo); toast("Registered. Form No. " + formNo); VIEWS.patients();
   };
   let all = await list("patients", orderBy("created","desc"), limit(300));
+  const hist = {}; (await list("visits")).forEach(v=>{ const x = hist[v.patientId] ||= {n:0,last:""}; x.n++; if(v.date>x.last) x.last=v.date; });
   const draw = () => { const f = val("p_find").toLowerCase();
-    $("#p_list").innerHTML = table(["Form No.","Name","Age/Sex","Phone","Village","Registered",...(admin?[""]:[])],
-      all.filter(p=>!f||[p.name,p.phone,p.formNo].join(" ").toLowerCase().includes(f)).map(p=>`<tr><td><b>${esc(p.formNo)}</b></td><td>${esc(p.name)}</td><td>${p.age}/${esc(p.sex)}</td><td>${esc(p.phone)}</td><td>${esc(p.village)}</td><td>${p.registered}</td>${admin?`<td style="white-space:nowrap"><button class="b alt sm" data-e="${p.id}">Edit</button> <button class="b red sm" data-x="${p.id}">Delete</button></td>`:""}</tr>`)); };
+    $("#p_list").innerHTML = table(["Form No.","Name","Age/Sex","Phone","Village","Registered","Visits",""],
+      all.filter(p=>!f||[p.name,p.phone,p.formNo].join(" ").toLowerCase().includes(f)).map(p=>`<tr><td><b>${esc(p.formNo)}</b></td><td>${esc(p.name)}</td><td>${p.age}/${esc(p.sex)}</td><td>${esc(p.phone)}</td><td>${esc(p.village)}</td><td>${p.registered}</td><td>${hist[p.id]?`<span class="tag">Returning</span><br><small>${hist[p.id].n} visit(s), last ${hist[p.id].last}</small>`:'<span class="tag w">No visits yet</span>'}</td><td style="white-space:nowrap"><button class="b sm" data-ci="${p.id}">Check in</button>${admin?` <button class="b alt sm" data-e="${p.id}">Edit</button> <button class="b red sm" data-x="${p.id}">Delete</button>`:""}</td></tr>`)); };
   $("#p_find").oninput = draw; draw();
-  $("#p_list").onclick = async e => { if(!admin) return;
+  const checkIn = async id => { const p = all.find(x=>x.id===id); if(!p) return;
+    const t = await list("checkins", where("date","==",today()));
+    if(t.some(c=>c.patientId===id&&c.status==="waiting")) return toast(`${p.name} is already checked in today.`);
+    await addDoc(collection(db,"checkins"),{patientId:id,formNo:p.formNo,name:p.name,age:p.age,sex:p.sex,category:hist[id]?"R (revisit)":"N (new)",date:today(),status:"waiting",by:me.name,created:serverTimestamp()});
+    audit("Checked in patient",`${p.formNo} ${p.name}`); toast(`${p.name} checked in (${p.formNo}).`); };
+  // while typing a name or phone, show people who are already registered
+  const showMatch = () => { const n = val("p_name").toLowerCase(), ph = val("p_phone").replace(/\D/g,"");
+    const m = editId||(n.length<3&&ph.length<6) ? [] : all.filter(p=>(n.length>=3&&p.name.toLowerCase().includes(n))||(ph.length>=6&&(p.phone||"").replace(/\D/g,"").includes(ph))).slice(0,5);
+    $("#p_match").innerHTML = m.length ? `<div style="background:#fdf0dc;border-radius:6px;padding:10px;margin:10px 0"><b>Already registered? Do not register again, check them in:</b>${table(["Form No.","Name","Phone","Visits",""],m.map(p=>`<tr><td><b>${esc(p.formNo)}</b></td><td>${esc(p.name)}</td><td>${esc(p.phone)}</td><td>${hist[p.id]?`${hist[p.id].n}, last ${hist[p.id].last}`:"none"}</td><td><button class="b sm" data-ci="${p.id}">Check in</button></td></tr>`))}</div>` : ""; };
+  ["p_name","p_phone"].forEach(i=>$("#"+i).addEventListener("input",showMatch));
+  $("#p_match").onclick = e => e.target.dataset.ci && checkIn(e.target.dataset.ci);
+  $("#p_list").onclick = async e => { if(e.target.dataset.ci) return checkIn(e.target.dataset.ci); if(!admin) return;
     const eid = e.target.dataset.e, xid = e.target.dataset.x;
     if(eid){ const p = all.find(x=>x.id===eid); if(!p) return; editId = eid;
       Object.entries(map).forEach(([i,k])=>$("#"+i).value = p[k] ?? "");
@@ -233,8 +247,8 @@ VIEWS.patients = async () => {
 
 /* ---------- OPD / IPD visits ---------- */
 VIEWS.visits = async () => {
-  const pts = await list("patients", orderBy("created","desc"), limit(500));
-  view(`<div class="card"><h2>New visit</h2><div class="grid">
+  const pts = await list("patients", orderBy("created","desc"), limit(500)); let cid = null;
+  view(`<div id="w_card"></div><div class="card"><h2>New visit</h2><div class="grid">
     <label>Patient<select id="v_pt">${pts.map(p=>`<option value="${p.id}">${esc(p.formNo)} – ${esc(p.name)}</option>`).join("")}</select></label>
     ${sel("v_type","Type",["OPD","IPD"])}${field("v_date","Date","date",`value="${today()}"`)}${field("v_fee","Fee charged (UGX)","number")}</div>
     <h3>Vital signs</h3><div class="grid">${field("v_bp","BP (mmHg)","text",'placeholder="120/80"')}${field("v_pulse","Pulse (bpm)","number")}${field("v_temp","Temp (°C)","number",'step="0.1"')}
@@ -243,6 +257,9 @@ VIEWS.visits = async () => {
     <div id="ipd" class="hide"><h3>Inpatient details</h3><div class="grid">${field("i_ward","Ward")}${field("i_bed","Bed number")}${field("i_prov","Provisional diagnosis")}${field("i_ref","Referred from")}</div></div>
     <div class="row"><button class="b" id="v_save">Save visit</button></div></div>
     <div class="card"><h2>Recent visits</h2><div id="v_list"></div></div>`);
+  const wait = (await list("checkins", where("date","==",today()))).filter(c=>c.status==="waiting");
+  $("#w_card").innerHTML = wait.length ? `<div class="card"><h2>Waiting today (${wait.length})</h2>${table(["Form No.","Name","Age/Sex","Category",""],wait.map(c=>`<tr><td><b>${esc(c.formNo)}</b></td><td>${esc(c.name)}</td><td>${c.age}/${esc(c.sex)}</td><td><span class="tag ${c.category.startsWith("R")?"":"w"}">${esc(c.category)}</span></td><td><button class="b sm" data-w="${c.id}">Start visit</button></td></tr>`))}</div>` : "";
+  $("#w_card").onclick = e => { const c = wait.find(x=>x.id===e.target.dataset.w); if(!c) return; cid = c.id; $("#v_pt").value = c.patientId; toast("Now seeing "+c.name); $("#v_pt").scrollIntoView({behavior:"smooth"}); };
   $("#v_type").onchange = () => $("#ipd").classList.toggle("hide", val("v_type")!=="IPD");
   $("#v_save").onclick = async () => {
     const p = pts.find(x=>x.id===val("v_pt")); if(!p) return toast("Register a patient first.");
@@ -254,7 +271,7 @@ VIEWS.visits = async () => {
       weight:wt,height:ht,bmi:(wt&&ht)?+(wt/((ht/100)**2)).toFixed(1):null,gcs:num("v_gcs"),complaints:val("v_comp"),investigations:val("v_inv"),diagnosis:val("v_dx"),treatment:val("v_tx"),
       clinician:me.name,clinicianId:me.uid,created:serverTimestamp(),discharged:false};
     if(type==="IPD"){ v.ipdNo = await nextNo("ipd"); Object.assign(v,{ward:val("i_ward"),bed:val("i_bed"),provisional:val("i_prov"),referredFrom:val("i_ref")}); }
-    await addDoc(collection(db,"visits"),v); toast(type==="IPD"?"Admitted. Inpatient No. "+v.ipdNo:"Visit saved."); VIEWS.visits();
+    await addDoc(collection(db,"visits"),v); if(cid) await updateDoc(doc(db,"checkins",cid),{status:"seen"}); toast(type==="IPD"?"Admitted. Inpatient No. "+v.ipdNo:"Visit saved."); VIEWS.visits();
   };
   const vs = await list("visits", orderBy("created","desc"), limit(60));
   $("#v_list").innerHTML = table(["Date","Type","Patient","Diagnosis","Treatment","Clinician",""],vs.map(v=>`<tr><td>${v.date}</td><td><span class="tag">${v.type}</span>${v.ipdNo?`<br><small>${esc(v.ipdNo)}</small>`:""}</td><td>${esc(v.patientName)}<br><small>${esc(v.formNo)}</small></td><td>${esc(v.diagnosis)}</td><td>${esc(v.treatment)}</td><td>${esc(v.clinician)}</td>
